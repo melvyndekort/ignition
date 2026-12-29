@@ -223,7 +223,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=Layer nfs-utils with rpm-ostree
+        Description=Replace nfs-utils-coreos with the full nfs-utils (NFS server)
         Wants=network-online.target
         After=network-online.target
         Before=zincati.service
@@ -232,8 +232,9 @@ systemd:
         [Service]
         Type=oneshot
         RemainAfterExit=yes
-        ExecStart=/usr/bin/rpm-ostree install --apply-live --allow-inactive nfs-utils
+        ExecStart=/usr/bin/rpm-ostree override remove nfs-utils-coreos --install nfs-utils
         ExecStart=/bin/touch /var/lib/%N.stamp
+        ExecStart=/usr/bin/systemctl --no-block reboot
 
         [Install]
         WantedBy=multi-user.target
