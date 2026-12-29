@@ -26,8 +26,6 @@ storage:
       mode: 0755
     - path: /var/srv/storage/tvshows
       mode: 0755
-    - path: /var/swap
-      mode: 0755
     - path: /var/srv/apps/portainer
       mode: 0755
   files:
@@ -76,13 +74,32 @@ storage:
           RuntimeMaxUse=512M
           RuntimeMaxFileSize=64M
           RuntimeMaxFiles=8
-    - path: /etc/systemd/swap.conf
+    - path: /etc/systemd/zram-generator.conf
       mode: 0644
       contents:
         inline: |
-          swapfc_enabled=1
-          swapfc_size=4G
-          swapfc_path=/var/swap/
+          [zram0]
+          zram-size = ram / 2
+          compression-algorithm = zstd
+          swap-priority = 100
+    - path: /etc/sysctl.d/90-zram.conf
+      mode: 0644
+      contents:
+        inline: |
+          vm.swappiness = 100
+          vm.page-cluster = 0
+    - path: /etc/systemd/system.conf.d/watchdog.conf
+      mode: 0644
+      contents:
+        inline: |
+          [Manager]
+          RuntimeWatchdogSec=15
+    - path: /etc/systemd/system/sshd.service.d/10-oom.conf
+      mode: 0644
+      contents:
+        inline: |
+          [Service]
+          OOMScoreAdjust=-900
     - path: /etc/NetworkManager/conf.d/ipv6-stable.conf
       mode: 0644
       contents:
