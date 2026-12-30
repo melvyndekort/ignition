@@ -74,40 +74,28 @@ storage:
         inline: |
           [Resolve]
           DNSStubListener=no
-    - path: /etc/hosts
-      mode: 0644
-      append:
-        - inline: |
-            10.204.10.20 storage-1.mdekort.nl
-    - path: /etc/NetworkManager/conf.d/ipv6-stable.conf
-      mode: 0644
-      contents:
-        inline: |
-          [connection]
-          ipv6.ip6-privacy=0
-          ipv6.addr-gen-mode=stable-privacy
     - path: /etc/NetworkManager/system-connections/Wired connection 1.nmconnection
       mode: 0600
       contents:
         inline: |
           [connection]
           id=Wired connection 1
+          uuid=1038583d-fe0d-3332-96bf-8d458965eefa
           type=ethernet
-          autoconnect=true
+          interface-name=enu1u1
 
           [ethernet]
-          
+
           [ipv4]
-          method=manual
           address1=10.204.10.10/24
-          gateway=10.204.10.1
           dns=10.204.10.1;
-          
+          gateway=10.204.10.1
+          method=manual
+
           [ipv6]
-          method=auto
-          addr-gen-mode=stable-privacy
-          ip6-privacy=0
+          addr-gen-mode=default
           address1=2a02:a45b:51f6:10::10/64
+          method=auto
 
     - path: /var/containers/keepalived/keepalived.conf
       mode: 0644
@@ -117,10 +105,14 @@ storage:
         name: root
       contents:
         inline: |
+          global_defs {
+              script_security
+          }
+
           vrrp_script chk_pihole {
               script "/usr/bin/nc -z 127.0.0.1 53"
               interval 2
-              weight -2
+              weight -20
               fall 3
               rise 2
           }
@@ -152,9 +144,9 @@ storage:
     - path: /var/containers/unbound/unbound.conf
       mode: 0644
       user:
-        name: core
+        id: 100
       group:
-        name: core
+        id: 101
       contents:
         inline: |
           server:
@@ -189,7 +181,7 @@ storage:
         inline: |
           %YAML 1.1
           ---
-          # ser2net config for the P1 (DSMR) USB-serial cable.
+          # ser2net config for the P1 (DSMR) USB-serial cable on pihole-1.
           # Exposes the serial port as a raw TCP socket for Home Assistant's
           # built-in DSMR Smart Meter integration (network connection mode).
           #
@@ -224,8 +216,15 @@ storage:
           	}
           	reverse_proxy localhost:80
           }
+
+          zigbee.mdekort.nl {
+          	tls {
+          		dns cloudflare {$CLOUDFLARE_API_TOKEN}
+          	}
+          	reverse_proxy localhost:8080
+          }
   directories:
-    - { path: /var/containers/unbound, mode: 0755, user: {name: core}, group: {name: core} }
+    - { path: /var/containers/unbound, mode: 0755, user: {id: 100}, group: {id: 101} }
     - { path: /var/containers/pihole, mode: 0755, user: {name: core}, group: {name: core} }
     - { path: /var/containers/dnsmasq, mode: 0755, user: {name: core}, group: {name: core} }
     - { path: /var/containers/cloudflared, mode: 0755, user: {name: root}, group: {name: root} }
@@ -253,7 +252,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=Podman unbound.service
+        Description=Podman container-unbound.service
         Documentation=man:podman-generate-systemd(1)
         Wants=network-online.target
         After=network-online.target
@@ -300,7 +299,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=Podman pihole.service
+        Description=Podman container-pihole.service
         Documentation=man:podman-generate-systemd(1)
         Wants=network-online.target
         After=network-online.target
@@ -362,7 +361,7 @@ systemd:
         [Service]
         Type=oneshot
         RemainAfterExit=yes
-        ExecStart=/usr/bin/firewall-cmd --permanent --add-port=53/tcp --add-port=53/udp --add-port=80/tcp --add-port=443/tcp --add-port=60123/tcp
+        ExecStart=/usr/bin/firewall-cmd --permanent --add-port=53/tcp --add-port=53/udp --add-port=80/tcp --add-port=443/tcp --add-port=60123/tcp --add-port=8080/tcp
         ExecStart=/usr/bin/firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=10.204.10.21 port port=2001 protocol=tcp accept'
         ExecStart=/usr/bin/firewall-cmd --reload
 
@@ -372,7 +371,7 @@ systemd:
       enabled: true
       contents: |
         [Unit]
-        Description=Podman cloudflared.service
+        Description=Podman container-cloudflared.service
         Documentation=man:podman-generate-systemd(1)
         Wants=network-online.target
         After=network-online.target
@@ -427,6 +426,7 @@ systemd:
 
         [Service]
         Environment=PODMAN_SYSTEMD_UNIT=%n
+        Environment="KEY=CHANGEME"
         Restart=always
         StartLimitIntervalSec=0
         TimeoutStopSec=70
@@ -442,10 +442,10 @@ systemd:
         	--name=beszel-agent \
         	-d \
         	-e TZ=Europe/Amsterdam \
-                -e LISTEN=45876 \
-                -e "KEY=CHANGEME" \
-                -e TOKEN=CHANGEME \
-                -e HUB_URL=http://10.204.10.21:8090 \
+        	-e LISTEN=45876 \
+        	-e KEY="${KEY}" \
+        	-e HUB_URL=http://10.204.10.21:8090 \
+        	-e TOKEN=CHANGEME \
         	--tmpfs /tmp \
         	--tmpfs /var/tmp \
         	--security-opt label=disable \
@@ -565,7 +565,7 @@ systemd:
         WantedBy=default.target
 
     - name: zigbee2mqtt.service
-      enabled: false
+      enabled: true
       contents: |
         [Unit]
         Description=Podman zigbee2mqtt.service
@@ -579,8 +579,7 @@ systemd:
         Restart=always
         StartLimitIntervalSec=0
         TimeoutStopSec=70
-        ExecStartPre=/bin/rm \
-        	-f %t/%n.ctr-id
+        ExecStartPre=/bin/rm -f %t/%n.ctr-id
         ExecStart=/usr/bin/podman run \
         	--cidfile=%t/%n.ctr-id \
         	--cgroups=no-conmon \
@@ -596,13 +595,8 @@ systemd:
         	--net=host \
         	--label io.containers.autoupdate=registry \
         	docker.io/koenkk/zigbee2mqtt:latest
-        ExecStop=/usr/bin/podman stop \
-        	--ignore -t 10 \
-        	--cidfile=%t/%n.ctr-id
-        ExecStopPost=/usr/bin/podman rm \
-        	-f \
-        	--ignore -t 10 \
-        	--cidfile=%t/%n.ctr-id
+        ExecStop=/usr/bin/podman stop --ignore -t 10 --cidfile=%t/%n.ctr-id
+        ExecStopPost=/usr/bin/podman rm -f --ignore -t 10 --cidfile=%t/%n.ctr-id
         Type=notify
         NotifyAccess=all
 
@@ -612,8 +606,9 @@ systemd:
     - name: ser2net.service
       enabled: true
       contents: |
+        # /etc/systemd/system/ser2net.service
         [Unit]
-        Description=Podman ser2net.service
+        Description=Podman container-ser2net.service
         Documentation=man:podman-generate-systemd(1)
         Wants=network-online.target
         After=network-online.target
@@ -653,49 +648,3 @@ systemd:
 
         [Install]
         WantedBy=default.target
-
-    - name: internal-dns-sync.service
-      enabled: false
-      contents: |
-        [Unit]
-        Description=Internal DNS Sync
-        Documentation=https://github.com/melvyndekort/internal-dns-sync
-        Wants=network-online.target
-        After=network-online.target pihole.service
-        RequiresMountsFor=%t/containers
-
-        [Service]
-        Environment=PODMAN_SYSTEMD_UNIT=%n
-        Type=oneshot
-        ExecStartPre=/bin/rm -f %t/%n.ctr-id
-        ExecStart=/usr/bin/podman run \
-        	--cidfile=%t/%n.ctr-id \
-        	--cgroups=no-conmon \
-        	--rm \
-        	--sdnotify=conmon \
-        	--replace \
-        	--pull=newer \
-        	--name=internal-dns-sync \
-        	-v /var/containers/pihole:/etc/pihole:Z \
-        	-v /etc/internal-dns/deploy-key:/root/.ssh/deploy-key:ro,Z \
-        	--label io.containers.autoupdate=registry \
-        	ghcr.io/melvyndekort/internal-dns-sync:latest
-        ExecStartPost=/bin/sh -c 'if [ -f /var/containers/pihole/.reload-required ]; then rm /var/containers/pihole/.reload-required && /usr/bin/systemctl restart pihole.service; fi'
-        ExecStopPost=/usr/bin/podman rm -f --ignore -t 10 --cidfile=%t/%n.ctr-id
-
-        [Install]
-        WantedBy=multi-user.target
-    - name: internal-dns-sync.timer
-      enabled: true
-      contents: |
-        [Unit]
-        Description=Internal DNS Sync Timer
-        Requires=internal-dns-sync.service
-
-        [Timer]
-        OnBootSec=2min
-        OnUnitActiveSec=5min
-        AccuracySec=1min
-
-        [Install]
-        WantedBy=timers.target
